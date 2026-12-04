@@ -1,0 +1,1444 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>視写プリント作成メーカー（A4縦・横対応）</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Klee One (教科書体に近い手書き風フォント) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Klee+One:wght@400;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ==========================================================================
+       フォント定義：Klee One を最優先し、OS標準の教科書体へフォールバック
+       ========================================================================== */
+    :root {
+      --kyokasho-font: 'Klee One', "UD デジタル 教科書体 N-R", "UD Digi Kyokasho N-R", "Yu Kyokasho", "YuKyokasho", "Hiragino Maru Gothic ProN", serif;
+      --ui-font: 'Noto Sans JP', sans-serif;
+    }
+
+    body {
+      font-family: var(--ui-font);
+      background-color: #f1f5f9;
+      color: #1e293b;
+      margin: 0;
+      padding: 0;
+    }
+
+    .font-kyokasho {
+      font-family: var(--kyokasho-font);
+    }
+
+    /* ==========================================================================
+       A4用紙プレビューコンテナ（画面表示用＆印刷基準）
+       ========================================================================== */
+    .a4-sheet {
+      background: #ffffff;
+      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+      box-sizing: border-box;
+      position: relative;
+      overflow: hidden;
+      font-family: var(--kyokasho-font);
+      color: #111827;
+      transform-origin: top center;
+      transition: width 0.2s ease, height 0.2s ease;
+    }
+
+    /* A4縦（横書き）: 210mm × 297mm */
+    .a4-portrait {
+      width: 210mm;
+      height: 297mm;
+      padding: 11mm 12mm;
+    }
+
+    /* A4横（縦書き）: 297mm × 210mm */
+    .a4-landscape {
+      width: 297mm;
+      height: 210mm;
+      padding: 11mm 12mm;
+    }
+
+    /* ==========================================================================
+       縦書き（vertical-rl）および原稿用紙の組版制御
+       ========================================================================== */
+    .vertical-rl {
+      writing-mode: vertical-rl;
+      text-orientation: upright;
+    }
+
+    /* マス目・お手本共通の1文字セル */
+    .char-cell {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      user-select: none;
+      line-height: 1;
+      overflow: hidden;
+    }
+
+    /* 文字が点線リーダーの上に重なるように前面配置 */
+    .char-cell > span {
+      z-index: 1;
+    }
+    .char-cell > span:not(.v-punct):not(.v-punct-hanging):not(.h-punct):not(.h-punct-hanging):not(.v-small-kana):not(.h-small-kana):not(.v-close-bracket-with-punct) {
+      position: relative;
+    }
+
+    /* 練習用・お手本共通マス目の枠線 */
+    .practice-cell,
+    .model-cell {
+      border: 0.35mm solid #475569;
+      background-color: #ffffff;
+    }
+
+    /* 十字リーダー（縦線の点線） */
+    .practice-cell::before,
+    .model-cell::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      border-left: 0.25mm dashed #94a3b8;
+      pointer-events: none;
+    }
+
+    /* 十字リーダー（横線の点線） */
+    .practice-cell::after,
+    .model-cell::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      border-top: 0.25mm dashed #94a3b8;
+      pointer-events: none;
+    }
+
+    /* お手本側の点線は文字の読みやすさを保つため少し淡く調整 */
+    .model-cell::before {
+      border-left-color: #cbd5e1;
+    }
+    .model-cell::after {
+      border-top-color: #cbd5e1;
+    }
+
+    /* 縦書き時の句読点（「、」「。」）の原稿用紙配置（右上4分の1マス） */
+    .v-punct {
+      position: absolute;
+      top: 2%;
+      right: 2%;
+      width: 48%;
+      height: 48%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.62em;
+      line-height: 1;
+      transform: translate(16%, -16%);
+      pointer-events: none;
+    }
+    /* 縦書き時のぶら下げ句読点（最終マスに文字と一緒に入る場合：右下四隅の端） */
+    /* 縦書き時のぶら下げ句読点（最終マスに文字と一緒に入る場合：右下四隅の内側） */
+    .v-punct-hanging {
+      position: absolute;
+      bottom: 2%;
+      right: 2%;
+      width: 32%;
+      height: 32%;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-start;
+      font-size: 0.48em;
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    /* 横書き時の句読点（「、」「。」）の配置（左下4分の1マス） */
+    .h-punct {
+      position: absolute;
+      bottom: 2%;
+      left: 2%;
+      width: 48%;
+      height: 48%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.62em;
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    /* 横書き時のぶら下げ句読点（最終マスに文字と一緒に入る場合：右下四隅の端） */
+    /* 横書き時のぶら下げ句読点（最終マスに文字と一緒に入る場合：右下四隅の内側） */
+    .h-punct-hanging {
+      position: absolute;
+      bottom: 2%;
+      right: 2%;
+      width: 32%;
+      height: 32%;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-start;
+      font-size: 0.48em;
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    /* 縦書き時の長音符・括弧・波ダッシュ等の縦組み回転 */
+    .v-rotate {
+      display: inline-block;
+      transform: rotate(90deg);
+    }
+
+    /* 縦書き時の促音・拗音（「っ」「ゃ」「ゅ」「ょ」等）：右上4分の1マスへ配置 */
+    .v-small-kana {
+      position: absolute;
+      top: 1%;
+      right: 1%;
+      width: 54%;
+      height: 54%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.78em;
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    /* 横書き時の促音・拗音（「っ」「ゃ」「ゅ」「ょ」等）：左下4分の1マスへ配置 */
+    .h-small-kana {
+      position: absolute;
+      bottom: 1%;
+      left: 1%;
+      width: 54%;
+      height: 54%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.78em;
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    /* 縦書き時の開き括弧「『（ */
+    .v-open-bracket {
+      display: inline-block;
+      transform: rotate(90deg) translate(-12%, -12%);
+    }
+
+    /* 縦書き時の閉じ括弧」』） */
+    .v-close-bracket {
+      display: inline-block;
+      transform: rotate(90deg) translate(12%, 12%);
+    }
+
+    /* 縦書き時の句読点と同梱される閉じ括弧（同じマスの左上に配置） */
+    .v-close-bracket-with-punct {
+      position: absolute;
+      top: 4%;
+      left: 4%;
+      width: 48%;
+      height: 48%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.78em;
+      line-height: 1;
+      transform: rotate(90deg);
+      pointer-events: none;
+    }
+
+    /* ==========================================================================
+       印刷用スタイル（@media print）
+       UIや余白・影を完全に除去し、A4用紙1枚にぴったり収める
+       ========================================================================== */
+    @media print {
+      html, body {
+        width: 100%;
+        height: 100%;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+
+      .no-print {
+        display: none !important;
+      }
+
+      #preview-wrapper {
+        padding: 0 !important;
+        margin: 0 !important;
+        display: block !important;
+        width: 100% !important;
+        height: 100% !important;
+        overflow: visible !important;
+      }
+
+      #preview-scale-container {
+        transform: none !important;
+        width: auto !important;
+        height: auto !important;
+        margin: 0 !important;
+      }
+
+      .a4-sheet {
+        box-shadow: none !important;
+        margin: 0 !important;
+        page-break-after: avoid !important;
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+      }
+    }
+  </style>
+  <!-- 印刷時の用紙向きを動的に切り替えるためのスタイルタグ -->
+  <style id="dynamic-page-style">
+    @page {
+      size: A4 landscape;
+      margin: 0;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 通知用トーストコンテナ -->
+  <div id="toast-container" class="no-print fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ==========================================================================
+       1. 設定画面（入力フォーム：PC画面1画面フィット＆レスポンシブ自動適応）
+       ========================================================================== -->
+  <main id="settings-view" class="no-print flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:h-screen lg:overflow-hidden flex flex-col justify-center py-3 sm:py-4">
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 lg:p-6 flex flex-col gap-3.5 lg:h-full lg:max-h-[820px] min-h-0">
+
+      <!-- プリセット読み込みバー -->
+      <div class="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-teal-700 bg-teal-100 px-2 py-0.5 rounded">サンプル教材</span>
+          <p class="text-xs text-slate-600">学年や教科に合わせた例文・問題セットをワンクリックで試せます。</p>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" data-preset="vertical_story" class="preset-btn px-2.5 py-1 text-xs font-medium rounded-lg bg-white border border-slate-300 hover:border-teal-500 hover:text-teal-700 transition shadow-xs">
+            縦書き（国語・物語文）
+          </button>
+          <button type="button" data-preset="horizontal_science" class="preset-btn px-2.5 py-1 text-xs font-medium rounded-lg bg-white border border-slate-300 hover:border-teal-500 hover:text-teal-700 transition shadow-xs">
+            横書き（説明文・短め）
+          </button>
+          <button type="button" data-preset="vertical_poem" class="preset-btn px-2.5 py-1 text-xs font-medium rounded-lg bg-white border border-slate-300 hover:border-teal-500 hover:text-teal-700 transition shadow-xs">
+            縦書き（低学年・詩）
+          </button>
+        </div>
+      </div>
+
+      <!-- メイン2カラムグリッド（PCでは左右分割・画面高さに自動フィット） -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 flex-1 min-h-0">
+
+        <!-- 左カラム（7/12）：用紙設定 ＋ 視写文章入力 -->
+        <div class="lg:col-span-7 flex flex-col gap-3.5 min-h-0">
+          <!-- ステップ1：用紙の向き・タイトル設定 -->
+          <section class="space-y-2.5 shrink-0">
+            <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2 border-b border-slate-100 pb-1.5">
+              <span class="w-5 h-5 rounded-full bg-teal-600 text-white text-xs flex items-center justify-center">1</span>
+              <span>用紙の向き・タイトル設定</span>
+            </h2>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <!-- A4縦（横書き） -->
+              <label class="cursor-pointer">
+                <input type="radio" name="orientation" value="portrait" class="peer sr-only" />
+                <div class="p-2.5 rounded-xl border-2 border-slate-200 peer-checked:border-teal-600 peer-checked:bg-teal-50/50 transition flex items-center gap-3 h-full">
+                  <div class="w-8 h-11 border-2 border-slate-400 rounded bg-white flex flex-col justify-between p-1 shrink-0">
+                    <div class="h-0.5 bg-slate-300 w-full"></div>
+                    <div class="space-y-0.5">
+                      <div class="h-0.5 bg-teal-500 w-full"></div>
+                      <div class="h-0.5 bg-teal-500 w-4/5"></div>
+                    </div>
+                    <div class="h-1.5 border border-dashed border-slate-300"></div>
+                  </div>
+                  <div>
+                    <div class="font-bold text-slate-800 text-xs sm:text-sm">A4縦（横書き）</div>
+                    <p class="text-[11px] text-slate-500 leading-tight mt-0.5">左から右へ読むレイアウト。説明文・低学年に最適。</p>
+                  </div>
+                </div>
+              </label>
+
+              <!-- A4横（縦書き） -->
+              <label class="cursor-pointer">
+                <input type="radio" name="orientation" value="landscape" class="peer sr-only" checked />
+                <div class="p-2.5 rounded-xl border-2 border-slate-200 peer-checked:border-teal-600 peer-checked:bg-teal-50/50 transition flex items-center gap-3 h-full">
+                  <div class="w-11 h-8 border-2 border-slate-400 rounded bg-white flex flex-row-reverse justify-between p-1 shrink-0">
+                    <div class="w-0.5 bg-slate-300 h-full"></div>
+                    <div class="flex flex-row-reverse gap-0.5">
+                      <div class="w-0.5 bg-teal-500 h-full"></div>
+                      <div class="w-0.5 bg-teal-500 h-4/5"></div>
+                    </div>
+                    <div class="w-1.5 border border-dashed border-slate-300"></div>
+                  </div>
+                  <div>
+                    <div class="font-bold text-slate-800 text-xs sm:text-sm">A4横（縦書き）</div>
+                    <p class="text-[11px] text-slate-500 leading-tight mt-0.5">右から左へ流れる日本の国語教育標準レイアウト。</p>
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 pt-0.5">
+              <label for="print-title" class="text-xs font-medium text-slate-700 shrink-0">プリント見出し：</label>
+              <input id="print-title" type="text" value="視写プリント"
+                placeholder="例：視写プリント（１） / 朝の国語トレーニング"
+                class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 font-kyokasho" />
+            </div>
+          </section>
+
+          <!-- ステップ2：視写する文章の入力 -->
+          <section class="flex-1 flex flex-col gap-1.5 min-h-0">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-1.5 shrink-0">
+              <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                <span class="w-5 h-5 rounded-full bg-teal-600 text-white text-xs flex items-center justify-center">2</span>
+                <span>視写する文章の入力</span>
+              </h2>
+              <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <a id="ai-writer-link" href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 font-bold transition shadow-2xs">
+                  <span>✨ 文章作成（AI）</span>
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                  </svg>
+                </a>
+                <span id="char-count-badge" class="bg-slate-100 px-2 py-0.5 rounded font-medium text-slate-700">0文字 / 0行</span>
+                <button type="button" id="insert-indent-btn" class="text-teal-700 hover:underline font-medium">
+                  ＋ 行頭に全角スペース挿入
+                </button>
+              </div>
+            </div>
+
+            <p class="text-[11px] text-slate-500 shrink-0">
+              ※ 改行（Enter）はそのままプリントの改行として反映されます。字下げは全角スペース「　」を入力してください。
+            </p>
+
+            <textarea id="source-text" rows="5"
+              placeholder="ここに視写させたい文章を入力してください..."
+              class="w-full flex-1 min-h-[110px] rounded-xl border border-slate-300 p-3 text-sm sm:text-base leading-relaxed focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 font-kyokasho resize-none"></textarea>
+          </section>
+        </div>
+
+        <!-- 右カラム（5/12）：内容に応じた問題の入力 ＋ 作成ボタン -->
+        <div class="lg:col-span-5 flex flex-col justify-between gap-3 lg:border-l lg:border-slate-100 lg:pl-6 min-h-0">
+          <section class="flex-1 flex flex-col gap-2 min-h-0">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-1.5 shrink-0">
+              <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                <span class="w-5 h-5 rounded-full bg-teal-600 text-white text-xs flex items-center justify-center">3</span>
+                <span>内容に応じた問題</span>
+              </h2>
+              <button type="button" id="add-question-btn"
+                class="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 text-xs font-bold transition flex items-center gap-1">
+                <span>＋ 問題を追加</span>
+              </button>
+            </div>
+
+            <p class="text-[11px] text-slate-500 shrink-0">
+              ※ 問題が0問の場合は、視写エリアが用紙全体に大きく自動拡大されます。
+            </p>
+
+            <div id="questions-list" class="flex-1 space-y-2.5 overflow-y-auto pr-1 min-h-0">
+              <!-- JavaScriptで動的に問題フォームを生成 -->
+            </div>
+          </section>
+
+          <!-- プリント作成実行ボタン -->
+          <div class="pt-2.5 border-t border-slate-200 shrink-0">
+            <button type="button" id="generate-print-btn"
+              class="w-full px-5 py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm sm:text-base shadow-md hover:shadow-lg transition flex items-center justify-center gap-2 cursor-pointer">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+              <span>プリントを作成する（プレビューへ）</span>
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </main>
+
+  <!-- ==========================================================================
+       2. プリントプレビュー画面（A4実寸比率再現・印刷対応）
+       ========================================================================== -->
+  <section id="preview-view" class="hidden flex-1 flex flex-col bg-slate-200/80">
+    <!-- プレビュー操作バー（印刷時非表示） -->
+    <div class="no-print bg-white/95 backdrop-blur border-b border-slate-300 px-4 py-3 shadow-xs">
+      <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+        <button type="button" id="back-to-edit-btn"
+          class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-sm transition flex items-center gap-1.5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+          </svg>
+          <span>設定画面に戻る</span>
+        </button>
+
+        <!-- レイアウト微調整＆情報表示 -->
+        <div class="flex flex-wrap items-center gap-3 text-xs">
+          <span id="layout-stats-badge" class="bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg font-medium">
+            自動計算中...
+          </span>
+
+          <!-- 模範解答の表示切り替え（先生用確認・答え合わせプリント用） -->
+          <label class="inline-flex items-center gap-1.5 cursor-pointer bg-amber-50 border border-amber-200 text-amber-800 px-3 py-1.5 rounded-lg font-medium select-none">
+            <input type="checkbox" id="toggle-answers-checkbox" class="rounded text-amber-600 focus:ring-amber-500" />
+            <span>模範解答を表示（赤字）</span>
+          </label>
+        </div>
+
+        <button type="button" id="print-action-btn"
+          class="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-sm hover:shadow transition flex items-center gap-2 cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+          </svg>
+          <span>印刷 / PDF保存</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- A4用紙プレビュー描画領域 -->
+    <div id="preview-wrapper" class="flex-1 overflow-auto p-4 sm:p-8 flex justify-center items-start">
+      <div id="preview-scale-container" class="origin-top">
+        <!-- ここにA4シート（#a4-sheet）が動的にレンダリングされる -->
+        <div id="a4-sheet" class="a4-sheet a4-landscape"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==========================================================================
+       JavaScript ロジック（状態管理・自動サイズ最適化・組版レンダリング）
+       ========================================================================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      /* ------------------------------------------------------------------------
+         0. 外部AIリンク設定（仮でGeminiのURLを設定しています）
+            ※ 独自のGem共有リンクにする場合は、下記のURLを差し替えてください
+         ------------------------------------------------------------------------ */
+      const AI_GENERATOR_URL = 'https://gemini.google.com/customize/skills/d/1rKoYOIaShfCWaazGIKWi01BA5F5TmXV2?usp=sharing';
+
+      /* ------------------------------------------------------------------------
+         1. サンプルプリセットデータ（上部のサンプルボタン押下時に読み込まれます）
+         ------------------------------------------------------------------------ */
+      const PRESETS = {
+        vertical_story: {
+          orientation: 'landscape',
+          title: '視写プリント（物語文）',
+          text: '　朝早く、森の奥から小さな鳥の鳴き声が聞こえてきました。\n　窓を開けると、ひんやりとした風が部屋の中に入ってきます。葉っぱの上では、朝露が朝日を浴びてきらきらと光っていました。',
+          questions: [
+            {
+              id: 'q1',
+              prompt: 'どこから小さな鳥の鳴き声が聞こえてきましたか。',
+              answerSize: 'medium',
+              modelAnswer: '森の奥'
+            },
+            {
+              id: 'q2',
+              prompt: '朝露は、何の上で光っていましたか。',
+              answerSize: 'medium',
+              modelAnswer: '葉っぱの上'
+            }
+          ]
+        },
+        horizontal_science: {
+          orientation: 'portrait',
+          title: '視写プリント（説明文）',
+          text: '　タンポポは、春になると黄色い花を咲かせます。花が咲いたあと、白くてふわふわした綿毛ができます。\n　風がふくと、綿毛は種をのせて遠くまで飛んでいきます。こうして、新しい場所で芽を出すのです。',
+          questions: [
+            {
+              id: 'q1',
+              prompt: 'タンポポの花が咲いたあと、どのようなものができますか。',
+              answerSize: 'medium',
+              modelAnswer: '白くてふわふわした綿毛'
+            },
+            {
+              id: 'q2',
+              prompt: '綿毛は何をのせて遠くまで飛んでいきますか。',
+              answerSize: 'short',
+              modelAnswer: '種'
+            }
+          ]
+        },
+        vertical_poem: {
+          orientation: 'landscape',
+          title: 'ししゃプリント（うた）',
+          text: '　おひさま　ぽかぽか\n　はるの　かぜ。\n　ちょうちょが　ひらひら\n　とんでいく。',
+          questions: [
+            {
+              id: 'q1',
+              prompt: 'なにが　ひらひら　とんでいきますか。',
+              answerSize: 'short',
+              modelAnswer: 'ちょうちょ'
+            }
+          ]
+        }
+      };
+
+      /* ------------------------------------------------------------------------
+         2. アプリケーション状態（公開用：初期状態は文章・問題ともに空）
+         ------------------------------------------------------------------------ */
+      const state = {
+        orientation: 'landscape', // 'portrait' | 'landscape'
+        title: '視写プリント',
+        text: '',
+        questions: [],
+        showModelAnswers: false,
+        currentView: 'edit' // 'edit' | 'preview'
+      };
+
+      /* ------------------------------------------------------------------------
+         3. DOM要素の参照
+         ------------------------------------------------------------------------ */
+      const els = {
+        settingsView: document.getElementById('settings-view'),
+        previewView: document.getElementById('preview-view'),
+        orientationRadios: document.querySelectorAll('input[name="orientation"]'),
+        printTitleInput: document.getElementById('print-title'),
+        sourceTextArea: document.getElementById('source-text'),
+        charCountBadge: document.getElementById('char-count-badge'),
+        insertIndentBtn: document.getElementById('insert-indent-btn'),
+        aiWriterLink: document.getElementById('ai-writer-link'),
+        questionsList: document.getElementById('questions-list'),
+        addQuestionBtn: document.getElementById('add-question-btn'),
+        generatePrintBtn: document.getElementById('generate-print-btn'),
+        backToEditBtn: document.getElementById('back-to-edit-btn'),
+        printActionBtn: document.getElementById('print-action-btn'),
+        toggleAnswersCheckbox: document.getElementById('toggle-answers-checkbox'),
+        layoutStatsBadge: document.getElementById('layout-stats-badge'),
+        previewWrapper: document.getElementById('preview-wrapper'),
+        previewScaleContainer: document.getElementById('preview-scale-container'),
+        a4Sheet: document.getElementById('a4-sheet'),
+        dynamicPageStyle: document.getElementById('dynamic-page-style'),
+        toastContainer: document.getElementById('toast-container')
+      };
+
+      /* ------------------------------------------------------------------------
+         4. 通知トースト表示（alert代替）
+         ------------------------------------------------------------------------ */
+      function showToast(message, type = 'info') {
+        if (!els.toastContainer) return;
+        const toast = document.createElement('div');
+        const bgClass = type === 'error'
+          ? 'bg-rose-600 text-white'
+          : type === 'success'
+            ? 'bg-teal-700 text-white'
+            : 'bg-slate-800 text-white';
+
+        toast.className = `${bgClass} px-4 py-2.5 rounded-xl shadow-lg text-xs sm:text-sm font-medium transition-all duration-300 opacity-0 translate-y-2`;
+        toast.textContent = message;
+        els.toastContainer.appendChild(toast);
+
+        requestAnimationFrame(() => {
+          toast.classList.remove('opacity-0', 'translate-y-2');
+        });
+
+        setTimeout(() => {
+          toast.classList.add('opacity-0', 'translate-y-2');
+          setTimeout(() => toast.remove(), 300);
+        }, 2800);
+      }
+
+      /* ------------------------------------------------------------------------
+         5. 設定画面のUI同期・問題リスト描画
+         ------------------------------------------------------------------------ */
+      function updateCharCount() {
+        const text = els.sourceTextArea.value || '';
+        const normalized = text.replace(/\r\n/g, '\n');
+        const lines = normalized.length === 0 ? 0 : normalized.split('\n').length;
+        const chars = normalized.replace(/\n/g, '').length;
+        els.charCountBadge.textContent = `${chars}文字 / ${lines}行`;
+      }
+
+      function renderQuestionsList() {
+        els.questionsList.innerHTML = '';
+
+        if (state.questions.length === 0) {
+          els.questionsList.innerHTML = `
+            <div class="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4 text-center text-xs text-slate-500">
+              現在、問題は設定されていません。<br/>
+              「＋ 問題を追加」ボタンから読解問題や漢字・語句問題を追加できます。
+            </div>
+          `;
+          return;
+        }
+
+        const circledNums = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
+
+        state.questions.forEach((q, idx) => {
+          const numLabel = circledNums[idx] || `(${idx + 1})`;
+          const item = document.createElement('div');
+          item.className = 'p-3 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2 relative';
+          item.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-teal-800 bg-teal-100/80 px-2 py-0.5 rounded">${numLabel} 問題</span>
+              <div class="flex items-center gap-1.5">
+                <label class="text-[11px] text-slate-500">解答枠：</label>
+                <select data-q-id="${q.id}" data-field="answerSize"
+                  class="q-input text-xs rounded-lg border border-slate-300 bg-white px-2 py-0.5 focus:outline-none focus:ring-1 focus:ring-teal-500">
+                  <option value="short" ${q.answerSize === 'short' ? 'selected' : ''}>短め</option>
+                  <option value="medium" ${q.answerSize === 'medium' ? 'selected' : ''}>標準</option>
+                  <option value="long" ${q.answerSize === 'long' ? 'selected' : ''}>長め</option>
+                </select>
+                <button type="button" data-remove-id="${q.id}"
+                  class="remove-q-btn text-slate-400 hover:text-rose-600 p-1 rounded transition" title="この問題を削除">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div>
+              <input type="text" data-q-id="${q.id}" data-field="prompt"
+                value="${escapeHtml(q.prompt)}"
+                placeholder="問題文を入力（例：主人公はどこへ行きましたか。）"
+                class="q-input w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 font-kyokasho" />
+            </div>
+            <div>
+              <input type="text" data-q-id="${q.id}" data-field="modelAnswer"
+                value="${escapeHtml(q.modelAnswer)}"
+                placeholder="模範解答（任意・赤字表示切替用）"
+                class="q-input w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-teal-500 font-kyokasho text-rose-700" />
+            </div>
+          `;
+          els.questionsList.appendChild(item);
+        });
+      }
+
+      function syncFormFromState() {
+        els.orientationRadios.forEach(radio => {
+          radio.checked = (radio.value === state.orientation);
+        });
+        els.printTitleInput.value = state.title;
+        els.sourceTextArea.value = state.text;
+        els.toggleAnswersCheckbox.checked = state.showModelAnswers;
+        updateCharCount();
+        renderQuestionsList();
+      }
+
+      /* ------------------------------------------------------------------------
+         6. 自動サイズ・グリッドレイアウト最適化エンジン
+         ------------------------------------------------------------------------ */
+      const PUNCTUATION_CHARS = new Set(['、', '。', '，', '．', '・']);
+      const SMALL_KANA_CHARS = new Set([
+        'ぁ', 'ぃ', 'ぅ', 'ぇ', 'ぉ', 'っ', 'ゃ', 'ゅ', 'ょ', 'ゎ', 'ゕ', 'ゖ',
+        'ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ッ', 'ャ', 'ュ', 'ョ', 'ヮ', 'ヵ', 'ヶ'
+      ]);
+      const ROTATE_CHARS = new Set(['ー', '〜', '～', '…', '‥', '―', '－', '−', '＝']);
+      const OPEN_BRACKETS = new Set(['「', '『', '（', '［', '｛', '〈', '《', '【', '〔']);
+      const CLOSE_BRACKETS = new Set(['」', '』', '）', '］', '｝', '〉', '》', '】', '〕']);
+
+      /**
+       * テキストを指定された1行あたり最大マス数（cols）で折り返し、2次元セル配列を生成する
+       * ・縦書き時：閉じ括弧と句読点が連続する場合（「。」や「」。）は同じ1マスにまとめる
+       * ・行頭禁則処理：行の先頭に句読点等が来る場合、直前の行の最後のマスにぶら下げる
+       */
+      function wrapTextToGrid(rawText, cols, isVertical = false) {
+        const normalized = (rawText || '').replace(/\r\n/g, '\n');
+        const paragraphs = normalized.split('\n');
+        const gridRows = [];
+
+        paragraphs.forEach(para => {
+          const chars = Array.from(para);
+          if (chars.length === 0) {
+            gridRows.push([]);
+            return;
+          }
+
+          let currentRow = [];
+          for (let i = 0; i < chars.length; i++) {
+            const ch = chars[i];
+
+            // 縦書き時：閉じ括弧と句読点の連続（「。」または「」。）を同じ1マスに統合
+            if (isVertical) {
+              const targetRow = currentRow.length > 0
+                ? currentRow
+                : (gridRows.length > 0 ? gridRows[gridRows.length - 1] : null);
+
+              if (targetRow && targetRow.length > 0) {
+                const lastCell = targetRow[targetRow.length - 1];
+                // 直前が単独の句読点で、今回が閉じ括弧の場合（例：。」）
+                if (!lastCell.pairedPunct && !lastCell.hangingPunct && PUNCTUATION_CHARS.has(lastCell.char) && CLOSE_BRACKETS.has(ch)) {
+                  lastCell.pairedPunct = lastCell.char;
+                  lastCell.char = ch;
+                  continue;
+                }
+                // 直前が単独の閉じ括弧で、今回が句読点の場合（例：」。）
+                if (!lastCell.pairedPunct && !lastCell.hangingPunct && CLOSE_BRACKETS.has(lastCell.char) && PUNCTUATION_CHARS.has(ch)) {
+                  lastCell.pairedPunct = ch;
+                  continue;
+                }
+              }
+            }
+
+            // 行頭禁則（ぶら下げ処理）：行の先頭に句読点が来た場合、直前の行の末尾マスに同梱する
+            if (currentRow.length === 0 && PUNCTUATION_CHARS.has(ch) && gridRows.length > 0) {
+              const prevRow = gridRows[gridRows.length - 1];
+              if (prevRow.length > 0) {
+                const lastCell = prevRow[prevRow.length - 1];
+                if (!lastCell.hangingPunct && !lastCell.pairedPunct) {
+                  lastCell.hangingPunct = ch;
+                  continue;
+                }
+              }
+            }
+
+            currentRow.push({ char: ch, hangingPunct: '', pairedPunct: '' });
+            if (currentRow.length >= cols) {
+              gridRows.push(currentRow);
+              currentRow = [];
+            }
+          }
+
+          if (currentRow.length > 0) {
+            gridRows.push(currentRow);
+          }
+        });
+
+        if (gridRows.length === 0) {
+          gridRows.push([]);
+        }
+
+        return gridRows;
+      }
+
+      /**
+       * A4用紙サイズ・文字数・問題数から最適なグリッド寸法（mm）とフォントサイズを自動算出する
+       */
+      function calculateOptimalLayout() {
+        const isLandscape = (state.orientation === 'landscape'); // A4横（縦書き）
+        const activeQuestions = state.questions.filter(q => q.prompt.trim() !== '' || q.modelAnswer.trim() !== '');
+        const qCount = activeQuestions.length;
+
+        const normalizedText = (state.text || '').replace(/\r\n/g, '\n');
+        const totalChars = normalizedText.replace(/\n/g, '').length;
+
+        if (isLandscape) {
+          /* ==================================================================
+             A4横（縦書き）：有効領域 幅 273mm × 高さ 188mm
+             右から左へ：[タイトル・名前欄 26mm] -> [お手本] -> [マス目] -> [問題・解答欄]
+             ================================================================== */
+          const usableW = 273;
+          const usableH = 188;
+          const headerW = 26;
+          const sectionGap = 5.5;
+          const modelPracticeGap = 4.5;
+          const countFooterH = 5.5;
+
+          // 問題エリア幅の自動配分（問題なし時は0にして全幅を視写エリアへ開放）
+          let qAreaW = 0;
+          if (qCount > 0) {
+            const desiredQW = Math.max(66, Math.min(130, 34 + qCount * 28));
+            qAreaW = desiredQW;
+          }
+
+          const availableShishaW = usableW - headerW - (qCount > 0 ? (qAreaW + sectionGap) : 0) - modelPracticeGap;
+          const availableShishaH = usableH - countFooterH;
+          const totalAvailArea = availableShishaW * availableShishaH;
+
+          // 1列あたりのマス数（cols）を広範囲で全探索し、マス目の大きさと面積充填率（余白の少なさ）が最も高い組み合わせを採用
+          let best = null;
+          const maxCellAllowed = qCount === 0 ? 24.0 : 18.0;
+          const minCols = totalChars > 0 ? Math.max(4, Math.min(8, totalChars)) : 8;
+          const maxCols = 30;
+
+          for (let cols = minCols; cols <= maxCols; cols++) {
+            const wrapped = wrapTextToGrid(normalizedText, cols, true);
+            const rows = wrapped.length;
+
+            // 1マスの最大辺長（高さ制約・幅制約・上限値の最小値）
+            const cellByH = availableShishaH / cols;
+            const cellByW = availableShishaW / (rows * 2);
+            const cellMm = Math.min(cellByH, cellByW, maxCellAllowed);
+
+            if (cellMm < 4.5) continue;
+
+            // 実際の占有サイズと有効領域に対する充填率（0〜1）
+            const usedH = cellMm * cols;
+            const usedW = cellMm * rows * 2;
+            const fillRatio = (usedW * usedH) / totalAvailArea;
+
+            // マス目の大きさと余白の少なさ（面積充填率）を両立する評価スコア
+            const score = cellMm * Math.pow(fillRatio, 0.7);
+
+            if (!best || score > best.score) {
+              best = { cols, rows, cellMm, wrapped, score };
+            }
+          }
+
+          // 極端に長文で標準範囲に収まらない場合は縮小して必ずA4・1枚に収める
+          if (!best) {
+            const cols = 30;
+            const wrapped = wrapTextToGrid(normalizedText, cols, true);
+            const rows = wrapped.length;
+            const cellMm = Math.max(4.0, Math.min(availableShishaH / cols, availableShishaW / (rows * 2)));
+            best = { cols, rows, cellMm, wrapped, score: 0 };
+          }
+
+          return {
+            orientation: 'landscape',
+            cols: best.cols,
+            rows: best.rows,
+            cellMm: Number(best.cellMm.toFixed(2)),
+            wrappedGrid: best.wrapped,
+            totalChars,
+            qAreaW,
+            activeQuestions
+          };
+        } else {
+          /* ==================================================================
+             A4縦（横書き）：有効領域 幅 186mm × 高さ 275mm
+             上から下へ：[タイトル・名前欄 22mm] -> [お手本] -> [マス目] -> [問題・解答欄]
+             ================================================================== */
+          const usableW = 186;
+          const usableH = 275;
+          const headerH = 22;
+          const sectionGap = 5.5;
+          const modelPracticeGap = 4.5;
+          const countFooterH = 5.5;
+
+          // 問題エリア高さの自動配分（問題なし時は0にして全高さを視写エリアへ開放）
+          let qAreaH = 0;
+          if (qCount > 0) {
+            const desiredQH = Math.max(62, Math.min(130, 30 + qCount * 26));
+            qAreaH = desiredQH;
+          }
+
+          const availableShishaW = usableW;
+          const availableShishaH = usableH - headerH - (qCount > 0 ? (qAreaH + sectionGap) : 0) - modelPracticeGap - countFooterH;
+          const totalAvailArea = availableShishaW * availableShishaH;
+
+          let best = null;
+          const maxCellAllowed = qCount === 0 ? 22.0 : 17.0;
+          const minCols = totalChars > 0 ? Math.max(5, Math.min(10, totalChars)) : 10;
+          const maxCols = 28;
+
+          for (let cols = minCols; cols <= maxCols; cols++) {
+            const wrapped = wrapTextToGrid(normalizedText, cols, false);
+            const rows = wrapped.length;
+
+            const cellByW = availableShishaW / cols;
+            const cellByH = availableShishaH / (rows * 2);
+            const cellMm = Math.min(cellByW, cellByH, maxCellAllowed);
+
+            if (cellMm < 4.5) continue;
+
+            const usedW = cellMm * cols;
+            const usedH = cellMm * rows * 2;
+            const fillRatio = (usedW * usedH) / totalAvailArea;
+            const score = cellMm * Math.pow(fillRatio, 0.7);
+
+            if (!best || score > best.score) {
+              best = { cols, rows, cellMm, wrapped, score };
+            }
+          }
+
+          if (!best) {
+            const cols = 28;
+            const wrapped = wrapTextToGrid(normalizedText, cols, false);
+            const rows = wrapped.length;
+            const cellMm = Math.max(4.0, Math.min(availableShishaW / cols, availableShishaH / (rows * 2)));
+            best = { cols, rows, cellMm, wrapped, score: 0 };
+          }
+
+          return {
+            orientation: 'portrait',
+            cols: best.cols,
+            rows: best.rows,
+            cellMm: Number(best.cellMm.toFixed(2)),
+            wrappedGrid: best.wrapped,
+            totalChars,
+            qAreaH,
+            activeQuestions
+          };
+        }
+      }
+
+      /* ------------------------------------------------------------------------
+         7. 1文字セルのHTML生成（縦書き・横書き組版ルール適用）
+         ------------------------------------------------------------------------ */
+      function buildCharSpanHtml(char, isVertical, isHanging = false, hasPairedPunct = false) {
+        if (!char || char === ' ' || char === '　') {
+          return '';
+        }
+        const safeChar = escapeHtml(char);
+
+        if (isVertical) {
+          if (PUNCTUATION_CHARS.has(char)) {
+            return `<span class="${isHanging ? 'v-punct-hanging' : 'v-punct'}">${safeChar}</span>`;
+          }
+          if (SMALL_KANA_CHARS.has(char)) {
+            return `<span class="v-small-kana">${safeChar}</span>`;
+          }
+          if (ROTATE_CHARS.has(char)) {
+            return `<span class="v-rotate">${safeChar}</span>`;
+          }
+          if (OPEN_BRACKETS.has(char)) {
+            return `<span class="v-open-bracket">${safeChar}</span>`;
+          }
+          if (CLOSE_BRACKETS.has(char)) {
+            return `<span class="${hasPairedPunct ? 'v-close-bracket-with-punct' : 'v-close-bracket'}">${safeChar}</span>`;
+          }
+          return `<span>${safeChar}</span>`;
+        } else {
+          if (PUNCTUATION_CHARS.has(char)) {
+            return `<span class="${isHanging ? 'h-punct-hanging' : 'h-punct'}">${safeChar}</span>`;
+          }
+          if (SMALL_KANA_CHARS.has(char)) {
+            return `<span class="h-small-kana">${safeChar}</span>`;
+          }
+          return `<span>${safeChar}</span>`;
+        }
+      }
+
+      /* ------------------------------------------------------------------------
+         8. A4プリントプレビューのDOM描画
+         ------------------------------------------------------------------------ */
+      function renderPrintPreview() {
+        const layout = calculateOptimalLayout();
+        const isVertical = (layout.orientation === 'landscape');
+        const { cols, rows, cellMm, wrappedGrid, totalChars, activeQuestions } = layout;
+
+        // @page 印刷向きを更新
+        els.dynamicPageStyle.textContent = `@page { size: A4 ${layout.orientation}; margin: 0; }`;
+
+        // A4シートの向きクラス切り替え
+        els.a4Sheet.className = `a4-sheet ${isVertical ? 'a4-landscape' : 'a4-portrait'}`;
+
+        // 統計バッジ更新
+        const dirText = isVertical ? 'A4横（縦書き）' : 'A4縦（横書き）';
+        els.layoutStatsBadge.textContent = `${dirText} ｜ 1行${cols}字 × ${rows}行 ｜ マス目 ${cellMm}mm`;
+
+        const fontSizeMm = (cellMm * 0.72).toFixed(2);
+        const circledNums = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
+
+        if (isVertical) {
+          /* ==================================================================
+             A4横（縦書き）レンダリング：右から左へ進行
+             ================================================================== */
+          const gridW = (rows * cellMm).toFixed(2);
+          const gridH = (cols * cellMm).toFixed(2);
+
+          // お手本グリッド＆練習グリッド生成（縦書き：右列 r=0 -> grid-column: rows, 左列 r=rows-1 -> grid-column: 1）
+          let modelCellsHtml = '';
+          let practiceCellsHtml = '';
+
+          for (let r = 0; r < rows; r++) {
+            const colPos = rows - r; // 右から左へ配置
+            const rowChars = wrappedGrid[r] || [];
+
+            for (let c = 0; c < cols; c++) {
+              const rowPos = c + 1;
+              const cellObj = rowChars[c] || { char: '', hangingPunct: '', pairedPunct: '' };
+              const hasPaired = Boolean(cellObj.pairedPunct);
+              const mainHtml = buildCharSpanHtml(cellObj.char, true, false, hasPaired);
+              const pairedHtml = hasPaired ? buildCharSpanHtml(cellObj.pairedPunct, true, false, false) : '';
+              const hangHtml = cellObj.hangingPunct ? buildCharSpanHtml(cellObj.hangingPunct, true, true, false) : '';
+
+              modelCellsHtml += `
+                <div class="char-cell model-cell" style="grid-column:${colPos}; grid-row:${rowPos}; width:${cellMm}mm; height:${cellMm}mm; font-size:${fontSizeMm}mm;">
+                  ${mainHtml}${pairedHtml}${hangHtml}
+                </div>
+              `;
+
+              practiceCellsHtml += `
+                <div class="char-cell practice-cell" style="grid-column:${colPos}; grid-row:${rowPos}; width:${cellMm}mm; height:${cellMm}mm;"></div>
+              `;
+            }
+          }
+
+          // 問題エリアHTML（縦書き：右から左へ並び、各問題の解答枠は残り幅を比率配分で最大限に確保）
+          let questionsHtml = '';
+          if (activeQuestions.length > 0) {
+            const qFontMm = Math.max(3.6, Math.min(4.8, cellMm * 0.48)).toFixed(2);
+            const itemsHtml = activeQuestions.map((q, idx) => {
+              const numLabel = circledNums[idx] || `(${idx + 1})`;
+              const flexWeight = q.answerSize === 'long' ? '1.45' : q.answerSize === 'short' ? '0.75' : '1';
+              // 長文問題でも1行で収まるよう文字数に応じてフォント倍率を調整
+              const promptLen = (q.prompt || '').length;
+              const adjustedFontMm = promptLen > 32
+                ? Math.max(3.0, Number(qFontMm) * (32 / promptLen)).toFixed(2)
+                : qFontMm;
+
+              const ansText = state.showModelAnswers && q.modelAnswer
+                ? `<span class="text-rose-600 font-semibold tracking-wide">${escapeHtml(q.modelAnswer)}</span>`
+                : '';
+
+              return `
+                <div class="flex flex-row-reverse items-stretch gap-2 h-full" style="flex: ${flexWeight}; min-width: 0;">
+                  <div class="vertical-rl whitespace-nowrap font-medium text-slate-900 shrink-0 pt-0.5" style="font-size:${adjustedFontMm}mm; line-height:1.35;">
+                    <span>${numLabel}</span><span>${escapeHtml(q.prompt)}</span>
+                  </div>
+                  <div class="flex-1 h-full border border-slate-600 rounded-md bg-white p-2 flex items-start justify-start vertical-rl" style="font-size:${qFontMm}mm; min-width: 9mm;">
+                    ${ansText}
+                  </div>
+                </div>
+              `;
+            }).join('');
+
+            questionsHtml = `
+              <div class="h-full border-r border-dashed border-slate-400 pr-3.5 flex flex-row-reverse justify-start items-stretch gap-3" style="width:${layout.qAreaW}mm;">
+                ${itemsHtml}
+              </div>
+            `;
+          }
+
+          els.a4Sheet.innerHTML = `
+            <div class="w-full h-full flex flex-row-reverse justify-between items-stretch">
+              <!-- 1. 右端：プリント見出し・年組名前欄（縦書き・ゆったり幅） -->
+              <div class="h-full border-l-2 border-slate-800 pl-3 flex flex-col justify-between items-center shrink-0" style="width:26mm;">
+                <div class="vertical-rl font-bold tracking-widest text-slate-900 pt-1" style="font-size:5.6mm;">
+                  ${escapeHtml(state.title || '視写プリント')}
+                </div>
+                <div class="vertical-rl border border-slate-700 rounded-lg px-2 py-4 flex items-center justify-between text-slate-800" style="font-size:4.0mm; height: 112mm;">
+                  <span>　　年　　組</span>
+                  <span class="mt-3">名前（　　　　　　　　　　　）</span>
+                </div>
+              </div>
+
+              <!-- 2. 中央：視写エリア（前半：お手本 ／ 後半：マス目 ＋ 外側末尾に文字数記入欄） -->
+              <div class="flex-1 h-full flex flex-col justify-center items-center">
+                <div class="flex flex-row-reverse items-start gap-4">
+                  <!-- 前半：お手本グリッド -->
+                  <div style="display:grid; grid-template-columns:repeat(${rows}, ${cellMm}mm); grid-template-rows:repeat(${cols}, ${cellMm}mm); width:${gridW}mm; height:${gridH}mm;">
+                    ${modelCellsHtml}
+                  </div>
+                  <!-- 後半：視写用マス目グリッド ＋ 最終行（左端列）の外側一番下に文字数記録欄 -->
+                  <div class="flex flex-col items-start" style="width:${gridW}mm;">
+                    <div style="display:grid; grid-template-columns:repeat(${rows}, ${cellMm}mm); grid-template-rows:repeat(${cols}, ${cellMm}mm); width:${gridW}mm; height:${gridH}mm;">
+                      ${practiceCellsHtml}
+                    </div>
+                    <div class="pt-1.5 text-slate-700 whitespace-nowrap leading-none" style="font-size:3.4mm;">
+                      （　　　文字／${totalChars}文字）
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3. 左側：問題・解答エリア -->
+              ${questionsHtml}
+            </div>
+          `;
+        } else {
+          /* ==================================================================
+             A4縦（横書き）レンダリング：上から下へ進行
+             ================================================================== */
+          const gridW = (cols * cellMm).toFixed(2);
+          const gridH = (rows * cellMm).toFixed(2);
+
+          let modelCellsHtml = '';
+          let practiceCellsHtml = '';
+
+          for (let r = 0; r < rows; r++) {
+            const rowPos = r + 1;
+            const rowChars = wrappedGrid[r] || [];
+
+            for (let c = 0; c < cols; c++) {
+              const colPos = c + 1;
+              const cellObj = rowChars[c] || { char: '', hangingPunct: '' };
+              const mainHtml = buildCharSpanHtml(cellObj.char, false, false);
+              const hangHtml = cellObj.hangingPunct ? buildCharSpanHtml(cellObj.hangingPunct, false, true) : '';
+
+              modelCellsHtml += `
+                <div class="char-cell model-cell" style="grid-column:${colPos}; grid-row:${rowPos}; width:${cellMm}mm; height:${cellMm}mm; font-size:${fontSizeMm}mm;">
+                  ${mainHtml}${hangHtml}
+                </div>
+              `;
+
+              practiceCellsHtml += `
+                <div class="char-cell practice-cell" style="grid-column:${colPos}; grid-row:${rowPos}; width:${cellMm}mm; height:${cellMm}mm;"></div>
+              `;
+            }
+          }
+
+          // 問題エリアHTML（横書き：文頭ぞろえ・解答枠は残り高さを比率配分で最大限に確保）
+          let questionsHtml = '';
+          if (activeQuestions.length > 0) {
+            const qFontMm = Math.max(3.6, Math.min(4.8, cellMm * 0.48)).toFixed(2);
+            const itemsHtml = activeQuestions.map((q, idx) => {
+              const numLabel = circledNums[idx] || `(${idx + 1})`;
+              const flexWeight = q.answerSize === 'long' ? '1.45' : q.answerSize === 'short' ? '0.75' : '1';
+              const widthClass = q.answerSize === 'short' ? 'w-3/5' : 'w-full';
+              const promptLen = (q.prompt || '').length;
+              const adjustedFontMm = promptLen > 34
+                ? Math.max(3.0, Number(qFontMm) * (34 / promptLen)).toFixed(2)
+                : qFontMm;
+
+              const ansText = state.showModelAnswers && q.modelAnswer
+                ? `<span class="text-rose-600 font-semibold tracking-wide">${escapeHtml(q.modelAnswer)}</span>`
+                : '';
+
+              return `
+                <div class="flex flex-col items-start gap-1 w-full" style="flex: ${flexWeight}; min-height: 0;">
+                  <div class="whitespace-nowrap font-medium text-slate-900 shrink-0" style="font-size:${adjustedFontMm}mm; line-height:1.3;">
+                    <span>${numLabel} </span><span>${escapeHtml(q.prompt)}</span>
+                  </div>
+                  <div class="${widthClass} flex-1 border border-slate-600 rounded-md bg-white px-2.5 py-1 flex items-center justify-start" style="font-size:${qFontMm}mm; min-height: 8.5mm;">
+                    ${ansText}
+                  </div>
+                </div>
+              `;
+            }).join('');
+
+            questionsHtml = `
+              <div class="w-full border-t border-dashed border-slate-400 pt-3 flex flex-col justify-start items-start gap-2.5" style="height:${layout.qAreaH}mm;">
+                ${itemsHtml}
+              </div>
+            `;
+          }
+
+          els.a4Sheet.innerHTML = `
+            <div class="w-full h-full flex flex-col justify-between items-stretch">
+              <!-- 1. 上部：プリント見出し・年組名前欄 -->
+              <div class="w-full border-b-2 border-slate-800 pb-2.5 flex items-center justify-between gap-3 shrink-0" style="height:22mm;">
+                <div class="font-bold tracking-wider text-slate-900" style="font-size:5.6mm;">
+                  ${escapeHtml(state.title || '視写プリント')}
+                </div>
+                <div class="border border-slate-700 rounded-lg px-3.5 py-1.5 flex items-center gap-4 text-slate-800" style="font-size:4.0mm;">
+                  <span>　　年　　組</span>
+                  <span>名前（　　　　　　　　　　）</span>
+                </div>
+              </div>
+
+              <!-- 2. 中央：視写エリア（前半：お手本 ／ 後半：マス目 ＋ 外側末尾に文字数記入欄） -->
+              <div class="w-full flex-1 flex flex-col justify-center items-center">
+                <div class="flex flex-col items-center gap-4">
+                  <!-- 前半：お手本グリッド -->
+                  <div style="display:grid; grid-template-columns:repeat(${cols}, ${cellMm}mm); grid-template-rows:repeat(${rows}, ${cellMm}mm); width:${gridW}mm; height:${gridH}mm;">
+                    ${modelCellsHtml}
+                  </div>
+                  <!-- 後半：視写用マス目グリッド ＋ 最終行の外側一番下に文字数記録欄 -->
+                  <div class="flex flex-col items-end" style="width:${gridW}mm;">
+                    <div style="display:grid; grid-template-columns:repeat(${cols}, ${cellMm}mm); grid-template-rows:repeat(${rows}, ${cellMm}mm); width:${gridW}mm; height:${gridH}mm;">
+                      ${practiceCellsHtml}
+                    </div>
+                    <div class="pt-1.5 text-slate-700 whitespace-nowrap leading-none" style="font-size:3.4mm;">
+                      （　　　文字／${totalChars}文字）
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3. 下部：問題・解答エリア -->
+              ${questionsHtml}
+            </div>
+          `;
+        }
+
+        // 画面幅・高さに合わせてプレビュー倍率を自動フィット
+        requestAnimationFrame(fitPreviewToViewport);
+      }
+
+      /* ------------------------------------------------------------------------
+         9. プレビュー画面のビューポート自動スケーリング
+         ------------------------------------------------------------------------ */
+      function fitPreviewToViewport() {
+        if (state.currentView !== 'preview') return;
+        const wrapperRect = els.previewWrapper.getBoundingClientRect();
+        const sheetRect = els.a4Sheet.getBoundingClientRect();
+
+        // 現在のスケールを一時解除して実寸ピクセルを取得
+        els.previewScaleContainer.style.transform = 'none';
+        const naturalW = els.a4Sheet.offsetWidth;
+        const naturalH = els.a4Sheet.offsetHeight;
+
+        if (!naturalW || !naturalH) return;
+
+        const availW = Math.max(280, wrapperRect.width - 32);
+        const availH = Math.max(280, wrapperRect.height - 32);
+
+        const scaleW = availW / naturalW;
+        const scaleH = availH / naturalH;
+        const scale = Math.min(1, scaleW, scaleH);
+
+        els.previewScaleContainer.style.transform = `scale(${scale.toFixed(4)})`;
+        els.previewScaleContainer.style.width = `${naturalW * scale}px`;
+        els.previewScaleContainer.style.height = `${naturalH * scale}px`;
+      }
+
+      /* ------------------------------------------------------------------------
+         10. 画面切り替え＆イベントリスナー登録
+         ------------------------------------------------------------------------ */
+      function switchView(viewName) {
+        state.currentView = viewName;
+        if (viewName === 'preview') {
+          els.settingsView.classList.add('hidden');
+          els.previewView.classList.remove('hidden');
+          renderPrintPreview();
+        } else {
+          els.previewView.classList.add('hidden');
+          els.settingsView.classList.remove('hidden');
+        }
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function initEvents() {
+        // 用紙の向きラジオボタン
+        els.orientationRadios.forEach(radio => {
+          radio.addEventListener('change', (e) => {
+            if (e.target.checked) {
+              state.orientation = e.target.value;
+            }
+          });
+        });
+
+        // 見出し入力
+        els.printTitleInput.addEventListener('input', (e) => {
+          state.title = e.target.value;
+        });
+
+        // 文章入力
+        els.sourceTextArea.addEventListener('input', (e) => {
+          state.text = e.target.value;
+          updateCharCount();
+        });
+
+        // 行頭に全角スペース挿入ボタン
+        els.insertIndentBtn.addEventListener('click', () => {
+          const ta = els.sourceTextArea;
+          const start = ta.selectionStart;
+          const end = ta.selectionEnd;
+          const val = ta.value;
+          ta.value = val.slice(0, start) + '　' + val.slice(end);
+          ta.selectionStart = ta.selectionEnd = start + 1;
+          ta.focus();
+          state.text = ta.value;
+          updateCharCount();
+        });
+
+        // サンプルプリセットボタン
+        document.querySelectorAll('.preset-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const key = btn.getAttribute('data-preset');
+            const preset = PRESETS[key];
+            if (!preset) return;
+            state.orientation = preset.orientation;
+            state.title = preset.title;
+            state.text = preset.text;
+            state.questions = preset.questions.map(q => ({ ...q }));
+            syncFormFromState();
+            showToast('サンプル教材を読み込みました', 'success');
+          });
+        });
+
+        // 問題追加ボタン
+        els.addQuestionBtn.addEventListener('click', () => {
+          if (state.questions.length >= 6) {
+            showToast('問題は最大6問まで追加できます', 'error');
+            return;
+          }
+          state.questions.push({
+            id: 'q_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            prompt: '',
+            answerSize: 'medium',
+            modelAnswer: ''
+          });
+          renderQuestionsList();
+        });
+
+        // 問題入力・削除（イベント委譲）
+        els.questionsList.addEventListener('input', (e) => {
+          const target = e.target;
+          if (!target.classList.contains('q-input')) return;
+          const qId = target.getAttribute('data-q-id');
+          const field = target.getAttribute('data-field');
+          const qObj = state.questions.find(item => item.id === qId);
+          if (qObj && field) {
+            qObj[field] = target.value;
+          }
+        });
+
+        els.questionsList.addEventListener('change', (e) => {
+          const target = e.target;
+          if (!target.classList.contains('q-input')) return;
+          const qId = target.getAttribute('data-q-id');
+          const field = target.getAttribute('data-field');
+          const qObj = state.questions.find(item => item.id === qId);
+          if (qObj && field) {
+            qObj[field] = target.value;
+          }
+        });
+
+        els.questionsList.addEventListener('click', (e) => {
+          const btn = e.target.closest('.remove-q-btn');
+          if (!btn) return;
+          const removeId = btn.getAttribute('data-remove-id');
+          state.questions = state.questions.filter(item => item.id !== removeId);
+          renderQuestionsList();
+        });
+
+        // プリント作成ボタン（プレビュー画面へ遷移）
+        els.generatePrintBtn.addEventListener('click', () => {
+          state.title = els.printTitleInput.value.trim() || '視写プリント';
+          state.text = els.sourceTextArea.value;
+
+          if (!state.text.trim()) {
+            showToast('視写する文章を入力してください（サンプル教材ボタンでも試せます）', 'error');
+            els.sourceTextArea.focus();
+            return;
+          }
+          switchView('preview');
+        });
+
+        // 設定画面に戻るボタン
+        els.backToEditBtn.addEventListener('click', () => {
+          switchView('edit');
+        });
+
+        // 模範解答表示切替
+        els.toggleAnswersCheckbox.addEventListener('change', (e) => {
+          state.showModelAnswers = e.target.checked;
+          renderPrintPreview();
+        });
+
+        // 印刷 / PDF保存ボタン
+        els.printActionBtn.addEventListener('click', () => {
+          window.print();
+        });
+
+        // ウィンドウリサイズ時にプレビュー倍率を再計算
+        window.addEventListener('resize', fitPreviewToViewport);
+      }
+
+      /* ------------------------------------------------------------------------
+         11. アプリケーション初期化
+         ------------------------------------------------------------------------ */
+      function initApp() {
+        // 外部AIリンクの反映（URLパラメータ ?ai=... があれば優先）
+        const params = new URLSearchParams(window.location.search);
+        const customAiUrl = params.get('ai');
+        if (els.aiWriterLink) {
+          els.aiWriterLink.href = customAiUrl || AI_GENERATOR_URL;
+        }
+
+        initEvents();
+        syncFormFromState();
+      }
+
+      // DOM準備完了後に起動
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initApp);
+      } else {
+        initApp();
+      }
+    })();
+  </script>
+</body>
+</html>
